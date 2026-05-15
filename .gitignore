@@ -1,0 +1,4 @@
+*.pdf
+.env
+docker labs
+docker db-app
