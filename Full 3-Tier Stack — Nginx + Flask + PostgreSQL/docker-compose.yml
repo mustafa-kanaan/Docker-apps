@@ -1,0 +1,72 @@
+version: "3.9"
+
+services:
+
+  # ── Tier 1: Reverse Proxy ─────────────────────────────────
+  nginx:
+    image: nginx:alpine
+    container_name: nginx-proxy
+    ports:
+      - "80:80"            # only this port is exposed to outside ✅
+    volumes:
+      - ./nginx/nginx.conf:/etc/nginx/nginx.conf:ro   # mount config as read-only
+    depends_on:
+      - app
+    healthcheck:
+      test: ["CMD", "wget", "-q", "--spider", "http://localhost/nginx-health"]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+    networks:
+      - frontend
+      - backend
+
+  # ── Tier 2: Application ───────────────────────────────────
+  app:
+    build: ./app
+    container_name: flask-app
+    expose:
+      - "5000"             # internal only — NOT published to host ✅
+    environment:
+      DB_HOST: ${DB_HOST}
+      DB_PORT: ${DB_PORT}
+      DB_NAME: ${DB_NAME}
+      DB_USER: ${DB_USER}
+      DB_PASSWORD: ${DB_PASSWORD}
+    depends_on:
+      postgres:
+        condition: service_healthy   # wait until postgres is ACTUALLY ready ✅
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:5000/health')"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+    networks:
+      - backend
+
+  # ── Tier 3: Database ──────────────────────────────────────
+  postgres:
+    image: postgres:15
+    container_name: postgres-db
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB}
+      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+    volumes:
+      - db-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER} -d ${POSTGRES_DB}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks:
+      - backend              # NOT on frontend — completely isolated ✅
+
+volumes:
+  db-data:
+
+networks:
+  frontend:    # Nginx ↔ Flask
+    driver: bridge
+  backend:     # Flask ↔ PostgreSQL
+    driver: bridge
